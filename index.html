@@ -150,12 +150,14 @@ async function main(){
   $("coef").addEventListener("input",render);
   $("fCond").innerHTML=["A","B","C","D","PSA10","PSA9","PSA8","BGS10BL","BGS10GL","BGS95","BGS9","ARS10+","ARS10","ARS9","ARS8","OTHER"].map(c=>`<option>${c}</option>`).join("");
   const say=(t,bad)=>{$("msg").textContent=t;$("msg").className="msg"+(bad?" down":"")};
-  const gh=async(path,opt={})=>{const r=await fetch(`https://api.github.com/repos/${OWNER}/${REPO}/${path}`,{...opt,headers:{Accept:"application/vnd.github+json",Authorization:"Bearer "+tok(),...(opt.headers||{})}});if(!r.ok)throw new Error(r.status+" "+(await r.text()).slice(0,120));return r.status===204?null:r.json()};
+  const gh=async(path,opt={})=>{const r=await fetch(`https://api.github.com/repos/${OWNER}/${REPO}/${path}`,{cache:"no-store",...opt,headers:{Accept:"application/vnd.github+json",Authorization:"Bearer "+tok(),...(opt.headers||{})}});if(!r.ok)throw new Error(r.status+" "+(await r.text()).slice(0,120));return r.status===204?null:r.json()};
   const b64d=t=>decodeURIComponent(escape(atob(t.replace(/\n/g,"")))), b64e=t=>btoa(unescape(encodeURIComponent(t)));
   const HEAD=["url","condition","quantity","buy_price_jpy","buy_date"], q=v=>/[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;
   const toCSV=rows=>[HEAD.join(","),...rows.map(r=>HEAD.map(h=>q(r[h]||"")).join(","))].join("\n")+"\n";
-  const editCards=async(fn,msg)=>{const f=await gh("contents/cards.csv"), next=fn(parseCSV(b64d(f.content)));
-    await gh("contents/cards.csv",{method:"PUT",body:JSON.stringify({message:msg,content:b64e(toCSV(next)),sha:f.sha})});return next};
+  const editCards=async(fn,msg)=>{for(let t=0;;t++){try{
+      const f=await gh("contents/cards.csv?ref=main&_="+Date.now()), next=fn(parseCSV(b64d(f.content)));
+      await gh("contents/cards.csv",{method:"PUT",body:JSON.stringify({message:msg,content:b64e(toCSV(next)),sha:f.sha})});return next;
+    }catch(x){if(t>=2||!String(x.message).startsWith("409"))throw x;await new Promise(r=>setTimeout(r,1500))}}};
   const renderTok=()=>{const on=!!tok();$("addForm").hidden=!on;
     $("tokenBox").innerHTML=on?'<button type="button" class="ghost" id="runNow">Lancer le relevé maintenant</button> <button type="button" class="ghost" id="logout">Se déconnecter</button>'
       :'<p class="mute">Pour ajouter des cartes depuis cette page, colle ici ta clé GitHub personnelle (elle reste dans ce navigateur).</p><div class="row"><input id="fTok" type="password" placeholder="github_pat_…"><button type="button" id="saveTok">Enregistrer</button></div>';
