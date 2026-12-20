@@ -17,6 +17,7 @@ h1{font-size:15px;font-weight:500;color:var(--mute);margin:0 0 6px}
 .total{font-size:clamp(40px,9vw,76px);font-weight:700;line-height:1.05;letter-spacing:-.02em;margin:0}
 .stats{display:flex;flex-wrap:wrap;gap:12px 40px;margin:20px 0 28px}
 .stats div span{display:block;font-size:13px;color:var(--mute)}
+.stats small{display:block;font-size:13px;font-weight:400;color:var(--mute)}
 .stats div b{font-size:20px;font-weight:500}
 .up{color:var(--up)}.down{color:var(--down)}
 .coef{display:block;margin:-12px 0 24px;font-size:13px;color:var(--mute)}
@@ -132,7 +133,8 @@ async function main(){
   $("total").textContent=today?yen(value):"Aucun relevé pour l’instant";
   const f=getFactor(), fl=f.toLocaleString("fr-FR"), st=[]; try{localStorage.setItem("opcgCoef",String(f))}catch(e){}
   if(eur&&today) st.push(["En euros (taux du jour)",fmt(value*eur,"EUR")],[`Équivalent Europe (×${fl})`,fmt(value*eur*f,"EUR")]);
-  if(cost) st.push(["Investi",yen(cost)],["Plus-value",signed(costPriced-cost,yen)+" ("+signed((costPriced-cost)/cost*100,n=>n.toFixed(1)+" %")+")"]);
+  if(cost){const g=costPriced-cost, E=n=>eur?`<small>${n}</small>`:"";
+      st.push(["Investi",yen(cost)+E(fmt(cost*eur,"EUR"))],["Plus-value",signed(g,yen)+" ("+signed(g/cost*100,n=>n.toFixed(1)+" %")+")"+E(signed(g*eur,n=>fmt(n,"EUR")))]);}
   $("stats").innerHTML=st.map(([l,v])=>`<div><span>${l}</span><b class="num">${v}</b></div>`).join("");
 
   const pts=dates.map(d=>{let v=0,n=0;for(const r of rows){const p=asOf(series[r.k]||[],d);if(p!=null){v+=p*r.qty;n++}}return n?{d,v}:null}).filter(Boolean);
@@ -140,12 +142,12 @@ async function main(){
 
   $("table").innerHTML=`<thead><tr><th>Carte</th><th>N°</th><th>Rareté</th><th>État</th><th>Qté</th><th>Achat</th><th>Cote Japon</th><th>Prix Europe</th><th>Valeur</th><th>Plus-value</th><th>7 jours</th>${tok()?"<th></th>":""}</tr></thead><tbody>`+
     rows.map(r=>`<tr><td><a href="https://snkrdunk.com/apparels/${esc(r.aid||"")}" style="color:inherit">${esc(r.name)}</a><small>${esc(r.variant)}</small></td><td>${esc(r.code)}</td><td>${esc(r.rarity)}</td><td>${esc(r.condition)}</td><td class="num">${r.qty}</td>
-    <td class="num">${r.buy!=null?yen(r.buy):"—"}</td><td class="num">${r.now!=null?yen(r.now):"—"}</td><td class="num">${r.now!=null&&eur?fmt(r.now*eur*f,"EUR"):"—"}</td>
+    <td class="num">${r.buy!=null?yen(r.buy)+(eur?`<small>${fmt(r.buy*eur,"EUR")}</small>`:""):"—"}</td><td class="num">${r.now!=null?yen(r.now):"—"}</td><td class="num">${r.now!=null&&eur?fmt(r.now*eur*f,"EUR"):"—"}</td>
     <td class="num">${r.now!=null?yen(r.now*r.qty):"—"}</td>
-    <td class="num">${r.now!=null&&r.buy!=null?signed((r.now-r.buy)*r.qty,yen):"—"}</td>
+    <td class="num">${r.now!=null&&r.buy!=null?signed((r.now-r.buy)*r.qty,yen)+(eur?`<small>${signed((r.now-r.buy)*r.qty*eur,n=>fmt(n,"EUR"))}</small>`:""):"—"}</td>
     <td class="num">${r.week!=null?signed(r.week*100,n=>n.toFixed(1)+" %"):"—"}</td>${tok()?`<td><button class="ghost del" data-url="${esc(r.url||"")}" data-cond="${esc(r.condition)}" aria-label="Retirer">✕</button></td>`:""}</tr>`).join("")+"</tbody>";
 
-  $("foot").textContent=(today?`Dernier relevé : ${today}. `:"")+"Prix = médiane des 5 dernières ventes Snkrdunk dans l’état indiqué. Prix Europe = prix converti en euros × coefficient (TVA, douane, frais)."+(eur?` Taux : 1 ¥ = ${eur.toFixed(5)} €.`:"");
+  $("foot").textContent=(today?`Dernier relevé : ${today}. `:"")+"Prix = médiane des 5 dernières ventes Snkrdunk dans l’état indiqué. Prix Europe = prix converti en euros × coefficient (TVA, douane, frais). Achat et plus-value en euros : conversion au taux du jour."+(eur?` Taux : 1 ¥ = ${eur.toFixed(5)} €.`:"");
   };
   $("coef").addEventListener("input",render);
   $("fCond").innerHTML=["A","B","C","D","PSA10","PSA9","PSA8","BGS10BL","BGS10GL","BGS95","BGS9","ARS10+","ARS10","ARS9","ARS8","OTHER"].map(c=>`<option>${c}</option>`).join("");
