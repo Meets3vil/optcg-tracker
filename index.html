@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ma collection OPCG</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef2f4;--surface:#fff;--ink:#1b2a38;--mute:#5d6f7d;--line:#d5dde2;--accent:#0f7c8a;--up:#1f7a4d;--down:#b3372f;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1a22;--surface:#16242e;--ink:#e6edf1;--mute:#93a5b2;--line:#27394630;--accent:#4cc3d1;--up:#5fd197;--down:#ff8b82;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.5 "Zen Kaku Gothic New",system-ui,sans-serif}
+main{max-width:980px;margin:0 auto;padding:32px 20px 56px}
+.num{font-variant-numeric:tabular-nums}
+h1{font-size:15px;font-weight:500;color:var(--mute);margin:0 0 6px}
+.total{font-size:clamp(40px,9vw,76px);font-weight:700;line-height:1.05;letter-spacing:-.02em;margin:0}
+.stats{display:flex;flex-wrap:wrap;gap:12px 40px;margin:20px 0 28px}
+.stats div span{display:block;font-size:13px;color:var(--mute)}
+.stats div b{font-size:20px;font-weight:500}
+.up{color:var(--up)}.down{color:var(--down)}
+section{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:18px;margin-bottom:20px}
+h2{font-size:16px;margin:0 0 12px}
+svg{width:100%;height:auto;display:block}
+.empty{color:var(--mute);padding:24px 0;text-align:center}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;min-width:720px;font-size:14px}
+th,td{padding:9px 8px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+th{font-weight:500;color:var(--mute);font-size:13px}
+th:first-child,td:first-child{text-align:left;white-space:normal}
+td small{display:block;color:var(--mute)}
+footer{color:var(--mute);font-size:13px}
+</style>
+</head>
+<body>
+<main>
+  <h1>Valeur estimée de ma collection</h1>
+  <p class="total num" id="total">…</p>
+  <div class="stats" id="stats"></div>
+  <section><h2>Évolution de la valeur</h2><div id="chart"></div></section>
+  <section><h2>Mes cartes</h2><div class="scroll"><table id="table"></table></div></section>
+  <footer id="foot"></footer>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const fmt = (n, cur) => new Intl.NumberFormat("fr-FR", {style:"currency", currency:cur, maximumFractionDigits:0}).format(n);
+const yen = n => fmt(n, "JPY");
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const signed = (n, f) => `<span class="${n>=0?"up":"down"}">${n>=0?"+":"−"}${f(Math.abs(n))}</span>`;
+
+function parseCSV(text){
+  const rows=[]; let row=[], cell="", q=false;
+  for(let i=0;i<text.length;i++){
+    const c=text[i];
+    if(q){ if(c==='"'){ if(text[i+1]==='"'){cell+='"';i++} else q=false } else cell+=c }
+    else if(c==='"') q=true;
+    else if(c===","){row.push(cell);cell=""}
+    else if(c==="\n"||c==="\r"){ if(c==="\r"&&text[i+1]==="\n") i++; row.push(cell); rows.push(row); row=[]; cell="" }
+    else cell+=c;
+  }
+  if(cell||row.length){row.push(cell);rows.push(row)}
+  const [head,...body]=rows.filter(r=>r.join("").trim());
+  return body.map(r=>Object.fromEntries(head.map((h,i)=>[h.trim(),(r[i]||"").trim()])));
+}
+
+// dernier prix connu à une date donnée (série triée par date)
+const asOf = (series, d) => { let p=null; for(const s of series){ if(s.d<=d) p=s.p; else break } return p };
+
+function lineChart(points){
+  const W=800,H=260,L=70,R=10,T=10,B=28;
+  const vals=points.map(p=>p.v), min=Math.min(...vals), max=Math.max(...vals), span=(max-min)||1;
+  const x=i=>L+(W-L-R)*i/(points.length-1), y=v=>T+(H-T-B)*(1-(v-min)/span);
+  const line=points.map((p,i)=>`${x(i).toFixed(1)},${y(p.v).toFixed(1)}`).join(" ");
+  const area=`${L},${H-B} ${line} ${x(points.length-1)},${H-B}`;
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Valeur de la collection dans le temps">
+    <polygon points="${area}" fill="var(--accent)" opacity=".12"/>
+    <polyline points="${line}" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linejoin="round"/>
+    <g fill="var(--mute)" font-size="12"><text x="${L-8}" y="${y(max)+4}" text-anchor="end">${yen(max)}</text>
+    <text x="${L-8}" y="${y(min)+4}" text-anchor="end">${yen(min)}</text>
+    <text x="${L}" y="${H-8}">${points[0].d}</text><text x="${W-R}" y="${H-8}" text-anchor="end">${points.at(-1).d}</text></g></svg>`;
+}
+
+async function main(){
+  const [cards, prices] = await Promise.all(["cards.csv","prices.csv"].map(f=>fetch(f+"?t="+Date.now()).then(r=>r.text()).then(parseCSV)));
+  let eur=null;
+  try{ eur=(await (await fetch("https://api.frankfurter.dev/v1/latest?base=JPY&symbols=EUR")).json()).rates.EUR }catch(e){}
+
+  const series={};
+  for(const p of prices){ const k=p.product_id+"|"+p.condition.toUpperCase(); (series[k]??=[]).push({d:p.date,p:+p.median_jpy}) }
+  for(const k in series) series[k].sort((a,b)=>a.d<b.d?-1:1);
+
+  const dates=[...new Set(prices.map(p=>p.date))].sort();
+  const today=dates.at(-1), weekAgo=today&&new Date(new Date(today)-7*864e5).toISOString().slice(0,10);
+
+  let value=0, cost=0, costPriced=0;
+  const rows=cards.map(c=>{
+    const k=c.product_id+"|"+c.condition.toUpperCase(), s=series[k]||[], qty=+c.quantity||1;
+    const now=s.length?s.at(-1).p:null, old=s.length?asOf(s,weekAgo):null, buy=c.buy_price_jpy?+c.buy_price_jpy:null;
+    if(now!=null){ value+=now*qty; if(buy!=null){cost+=buy*qty; costPriced+=now*qty} }
+    return {...c,k,qty,now,buy,week:(now!=null&&old)?(now-old)/old:null};
+  }).sort((a,b)=>(b.now||0)*b.qty-(a.now||0)*a.qty);
+
+  $("total").textContent=today?yen(value):"Aucun relevé pour l’instant";
+  const gain=costPriced-cost, st=[];
+  if(eur&&today) st.push(["En euros",fmt(value*eur,"EUR")]);
+  if(cost) st.push(["Investi",yen(cost)],["Plus-value",signed(costPriced-cost,yen)+" ("+signed((costPriced-cost)/cost*100,n=>n.toFixed(1)+" %")+")"]);
+  $("stats").innerHTML=st.map(([l,v])=>`<div><span>${l}</span><b class="num">${v}</b></div>`).join("");
+
+  const pts=dates.map(d=>{let v=0,n=0;for(const r of rows){const p=asOf(series[r.k]||[],d);if(p!=null){v+=p*r.qty;n++}}return n?{d,v}:null}).filter(Boolean);
+  $("chart").innerHTML=pts.length>1?lineChart(pts):`<p class="empty">Le graphique apparaît dès le deuxième relevé. Lance le workflow ou attends demain matin.</p>`;
+
+  $("table").innerHTML=`<thead><tr><th>Carte</th><th>État</th><th>Qté</th><th>Achat</th><th>Prix actuel</th><th>Valeur</th><th>Plus-value</th><th>7 jours</th></tr></thead><tbody>`+
+    rows.map(r=>`<tr><td>${esc(r.name||r.product_id)}<small>${esc(r.code)}</small></td><td>${esc(r.condition)}</td><td class="num">${r.qty}</td>
+    <td class="num">${r.buy!=null?yen(r.buy):"—"}</td><td class="num">${r.now!=null?yen(r.now):"—"}</td>
+    <td class="num">${r.now!=null?yen(r.now*r.qty):"—"}</td>
+    <td class="num">${r.now!=null&&r.buy!=null?signed((r.now-r.buy)*r.qty,yen):"—"}</td>
+    <td class="num">${r.week!=null?signed(r.week*100,n=>n.toFixed(1)+" %"):"—"}</td></tr>`).join("")+"</tbody>";
+
+  $("foot").textContent=(today?`Dernier relevé : ${today}. `:"")+"Prix = médiane des 5 dernières ventes Snkrdunk dans l’état indiqué."+(eur?` Taux : 1 ¥ = ${eur.toFixed(5)} €.`:"");
+}
+main().catch(e=>{$("total").textContent="Erreur de chargement";$("foot").textContent=String(e)});
+</script>
+</body>
+</html>
