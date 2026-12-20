@@ -81,7 +81,9 @@ function lineChart(points){
 }
 
 async function main(){
-  const [cards, prices] = await Promise.all(["cards.csv","prices.csv"].map(f=>fetch(f+"?t="+Date.now()).then(r=>r.text()).then(parseCSV)));
+  const load = f => fetch(f+"?t="+Date.now()).then(r=>r.ok?r.text():"").then(parseCSV).catch(()=>[]);
+  const [cards, prices, catalog] = await Promise.all(["cards.csv","prices.csv","catalog.csv"].map(load));
+  const cat = Object.fromEntries(catalog.map(c=>[c.apparel_id,c]));
   let eur=null;
   try{ eur=(await (await fetch("https://api.frankfurter.dev/v1/latest?base=JPY&symbols=EUR")).json()).rates.EUR }catch(e){}
 
@@ -94,10 +96,11 @@ async function main(){
 
   let value=0, cost=0, costPriced=0;
   const rows=cards.map(c=>{
-    const k=c.product_id+"|"+c.condition.toUpperCase(), s=series[k]||[], qty=+c.quantity||1;
+    const aid=((c.url||"").match(/apparels\/(\d+)/)||(c.url||"").match(/^(\d+)$/)||[])[1], info=cat[aid]||{};
+    const k=(info.product_id||"")+"|"+c.condition.toUpperCase(), s=series[k]||[], qty=+c.quantity||1;
     const now=s.length?s.at(-1).p:null, old=s.length?asOf(s,weekAgo):null, buy=c.buy_price_jpy?+c.buy_price_jpy:null;
     if(now!=null){ value+=now*qty; if(buy!=null){cost+=buy*qty; costPriced+=now*qty} }
-    return {...c,k,qty,now,buy,week:(now!=null&&old)?(now-old)/old:null};
+    return {...c,aid,name:info.name||c.url,code:info.code||"",k,qty,now,buy,week:(now!=null&&old)?(now-old)/old:null};
   }).sort((a,b)=>(b.now||0)*b.qty-(a.now||0)*a.qty);
 
   $("total").textContent=today?yen(value):"Aucun relevé pour l’instant";
@@ -110,7 +113,7 @@ async function main(){
   $("chart").innerHTML=pts.length>1?lineChart(pts):`<p class="empty">Le graphique apparaît dès le deuxième relevé. Lance le workflow ou attends demain matin.</p>`;
 
   $("table").innerHTML=`<thead><tr><th>Carte</th><th>État</th><th>Qté</th><th>Achat</th><th>Prix actuel</th><th>Valeur</th><th>Plus-value</th><th>7 jours</th></tr></thead><tbody>`+
-    rows.map(r=>`<tr><td>${esc(r.name||r.product_id)}<small>${esc(r.code)}</small></td><td>${esc(r.condition)}</td><td class="num">${r.qty}</td>
+    rows.map(r=>`<tr><td><a href="https://snkrdunk.com/apparels/${esc(r.aid||"")}" style="color:inherit">${esc(r.name)}</a><small>${esc(r.code)}</small></td><td>${esc(r.condition)}</td><td class="num">${r.qty}</td>
     <td class="num">${r.buy!=null?yen(r.buy):"—"}</td><td class="num">${r.now!=null?yen(r.now):"—"}</td>
     <td class="num">${r.now!=null?yen(r.now*r.qty):"—"}</td>
     <td class="num">${r.now!=null&&r.buy!=null?signed((r.now-r.buy)*r.qty,yen):"—"}</td>
