@@ -42,16 +42,20 @@ def get(url, accept):
 
 
 NAME_RE = re.compile(
-    r"^(?P<name_en>.*?)\s+(?P<rarity>[A-Z][A-Za-z]*(?:-[A-Z][A-Za-z]*)?)\s*"
-    r"(?::\s*(?P<variant>[^\[]*?))?\s*\[(?P<code>[^\]]+)\]\s*(?:\((?P<set_name>.*)\))?\s*$")
+    r"^(?P<name_en>.*?)\s+(?P<rarity>[A-Z][A-Z0-9]*(?:-[A-Z][A-Z0-9]*)?)\s*"
+    r"(?:(?::\s*(?P<v1>[^\[]*?))|(?:\((?P<v2>[^()\[\]]*)\)))?\s*"
+    r"\[(?P<code>[^\]]+)\]\s*(?:\((?P<set_name>.*)\))?\s*$")
 
 
 def split_name(en):
-    """'Monkey.D.Luffy SEC-SPC :Variante [OP05-119](Booster...)' -> nom, rareté, variante, extension."""
+    """'Monkey.D.Luffy SEC-SP (Comic Parallel) [OP05-119](Booster...)' -> nom, rareté, variante, extension."""
     m = NAME_RE.match(en)
     if not m:
         return {"name_en": en, "rarity": "", "variant": "", "set_name": "", "code": ""}
-    return {k: (v or "").strip() for k, v in m.groupdict().items()}
+    d = m.groupdict()
+    v1, v2 = d.pop("v1"), d.pop("v2")
+    d["variant"] = v1 or v2 or ""
+    return {k: (v or "").strip() for k, v in d.items()}
 
 
 def parse_page(page):
@@ -126,7 +130,7 @@ def main():
         aid, cond = apparel_id(c.get("url", "")), c.get("condition", "").strip().upper()
         if not aid or cond not in CONDITIONS:
             print(f"! Ligne ignorée (url ou état invalide) : {c}"); continue
-        if aid not in catalog or "rarity" not in catalog[aid]:
+        if aid not in catalog or "rarity" not in catalog[aid] or "[" in catalog[aid].get("name_en", ""):
             try:
                 info = parse_page(get(f"https://snkrdunk.com/apparels/{aid}", "text/html"))
             except Exception as e:
