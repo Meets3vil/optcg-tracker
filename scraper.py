@@ -47,6 +47,19 @@ NAME_RE = re.compile(
     r"\[(?P<code>[^\]]+)\]\s*(?:\((?P<set_name>.*)\))?\s*$")
 
 
+# Règles d'affichage : si la variante contient ce texte, on affiche cette rareté à la place.
+RARITY_RULES = [("comic parallel", "Manga")]
+
+
+def apply_rarity_rules(d):
+    v = (d.get("variant") or "").lower()
+    for key, rarity in RARITY_RULES:
+        if key in v:
+            d["rarity"] = rarity
+            d["variant"] = re.sub(re.escape(key), "", d["variant"], flags=re.I).strip(" :-()")
+    return d
+
+
 def split_name(en):
     """'Monkey.D.Luffy SEC-SP (Comic Parallel) [OP05-119](Booster...)' -> nom, rareté, variante, extension."""
     m = NAME_RE.match(en)
@@ -75,10 +88,10 @@ def parse_page(page):
             en = j["name"]
             break
     parts = split_name(en) if en else {"name_en": "", "rarity": "", "variant": "", "set_name": "", "code": ""}
-    return {"product_id": pid.group(1) if pid else None,
+    return apply_rarity_rules({"product_id": pid.group(1) if pid else None,
             "code": (code.group(1) if code and code.group(1) else parts["code"]),
             "name": name, "name_en": parts["name_en"], "rarity": parts["rarity"],
-            "variant": parts["variant"], "set_name": parts["set_name"]}
+            "variant": parts["variant"], "set_name": parts["set_name"]})
 
 
 def read_csv(path):
@@ -123,7 +136,7 @@ def price_from(data):
 
 def main():
     today = datetime.now(timezone.utc).date().isoformat()
-    catalog = {r["apparel_id"]: r for r in read_csv(CATALOG)}
+    catalog = {r["apparel_id"]: apply_rarity_rules(r) for r in read_csv(CATALOG)}
     targets, failed = {}, 0  # (product_id, condition) -> True
 
     for c in read_csv(CARDS):
