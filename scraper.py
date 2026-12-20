@@ -14,7 +14,7 @@ N_TRADES = 5  # le prix = médiane des N dernières ventes dans l'état voulu
 PAUSE = 1.5
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/124 Safari/537.36"
 PRICE_FIELDS = ["date", "product_id", "condition", "median_jpy", "last_jpy", "last_sold_at", "trades_used"]
-CAT_FIELDS = ["apparel_id", "product_id", "code", "name"]
+CAT_FIELDS = ["apparel_id", "product_id", "code", "name", "name_en", "rarity", "variant", "set_name"]
 
 CONDITIONS = {
     "A": "trading_card_single_nearly_unused", "B": "trading_card_single_little_scratches",
@@ -41,14 +41,40 @@ def get(url, accept):
             time.sleep(3 * (attempt + 1))
 
 
+NAME_RE = re.compile(
+    r"^(?P<name_en>.*?)\s+(?P<rarity>[A-Z][A-Za-z]*(?:-[A-Z][A-Za-z]*)?)\s*"
+    r"(?::\s*(?P<variant>[^\[]*?))?\s*\[(?P<code>[^\]]+)\]\s*(?:\((?P<set_name>.*)\))?\s*$")
+
+
+def split_name(en):
+    """'Monkey.D.Luffy SEC-SPC :Variante [OP05-119](Booster...)' -> nom, rareté, variante, extension."""
+    m = NAME_RE.match(en)
+    if not m:
+        return {"name_en": en, "rarity": "", "variant": "", "set_name": "", "code": ""}
+    return {k: (v or "").strip() for k, v in m.groupdict().items()}
+
+
 def parse_page(page):
-    """Extrait (product_id, code, nom) du code d'une page Snkrdunk."""
+    """Extrait les infos d'une page Snkrdunk : numéro API, code, noms, rareté, variante, extension."""
     pid = (re.search(r'productCatalogId\\*"\s*:\s*(\d+)', page)
            or re.search(r'item_id\\*"\s*:\s*\\*"(\d+)', page))
     code = re.search(r'productNumber\\*"\s*:\s*\\*"([^"\\]*)', page)
     title = re.search(r"<title>(.*?)</title>", page, re.S)
     name = re.sub(r"通販.*$", "", html.unescape(title.group(1))).strip() if title else ""
-    return (pid.group(1) if pid else None), (code.group(1) if code else ""), name
+    en = ""
+    for blob in re.findall(r'<script type="application/ld\+json">(.*?)</script>', page, re.S):
+        try:
+            j = json.loads(blob)
+        except ValueError:
+            continue
+        if isinstance(j, dict) and j.get("@type") == "Product" and j.get("name"):
+            en = j["name"]
+            break
+    parts = split_name(en) if en else {"name_en": "", "rarity": "", "variant": "", "set_name": "", "code": ""}
+    return {"product_id": pid.group(1) if pid else None,
+            "code": (code.group(1) if code and code.group(1) else parts["code"]),
+            "name": name, "name_en": parts["name_en"], "rarity": parts["rarity"],
+            "variant": parts["variant"], "set_name": parts["set_name"]}
 
 
 def read_csv(path):
@@ -100,15 +126,15 @@ def main():
         aid, cond = apparel_id(c.get("url", "")), c.get("condition", "").strip().upper()
         if not aid or cond not in CONDITIONS:
             print(f"! Ligne ignorée (url ou état invalide) : {c}"); continue
-        if aid not in catalog:
+        if aid not in catalog or "rarity" not in catalog[aid]:
             try:
-                pid, code, name = parse_page(get(f"https://snkrdunk.com/apparels/{aid}", "text/html"))
+                info = parse_page(get(f"https://snkrdunk.com/apparels/{aid}", "text/html"))
             except Exception as e:
                 print(f"! Page {aid} illisible : {e}"); failed += 1; continue
-            if not pid:
+            if not info["product_id"]:
                 print(f"! Page {aid} : numéro de carte introuvable"); failed += 1; continue
-            catalog[aid] = {"apparel_id": aid, "product_id": pid, "code": code, "name": name}
-            print(f"+ Nouvelle carte {aid} -> {pid} {code} {name}")
+            catalog[aid] = {"apparel_id": aid, **info}
+            print(f"+ Carte {aid} -> {info['product_id']} {info['code']} {info['rarity']} {info['name_en'] or info['name']}")
             time.sleep(PAUSE)
         targets[(catalog[aid]["product_id"], cond)] = True
 
