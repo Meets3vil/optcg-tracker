@@ -55,7 +55,17 @@ def read_csv(path):
     if not path.exists():
         return []
     with open(path, newline="", encoding="utf-8-sig") as f:
-        return list(csv.DictReader(f))
+        return [{(k or "").strip(): (v or "").strip() if isinstance(v, str) or v is None else v
+                 for k, v in row.items()} for row in csv.DictReader(f)]
+
+
+def read_prices():
+    """Relit prices.csv en ignorant les lignes illisibles (au lieu de planter)."""
+    rows = read_csv(PRICES)
+    good = [r for r in rows if r.get("date") and r.get("product_id") and r.get("condition")]
+    if len(good) != len(rows):
+        print(f"! {len(rows) - len(good)} ligne(s) illisible(s) ignorée(s) dans prices.csv, ex : {rows[0]}")
+    return good
 
 
 def write_csv(path, fields, rows):
@@ -118,7 +128,7 @@ def main():
         print(f"+ {pid} {cond} : {p['median_jpy']:,} JPY ({p['trades_used']} ventes)")
         time.sleep(PAUSE)
 
-    old = [r for r in read_csv(PRICES)
+    old = [r for r in read_prices()
            if not (r["date"] == today and (r["product_id"], r["condition"]) in targets)]
     write_csv(PRICES, PRICE_FIELDS, old + rows)
     if targets and not rows and failed:
