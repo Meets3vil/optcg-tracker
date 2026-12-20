@@ -105,7 +105,7 @@ function lineChart(points){
 async function main(){
   const load = f => fetch(f+"?t="+Date.now()).then(r=>r.ok?r.text():"").then(parseCSV).catch(()=>[]);
   let [cards, prices, catalog] = await Promise.all(["cards.csv","prices.csv","catalog.csv"].map(load));
-  const cat = Object.fromEntries(catalog.map(c=>[c.apparel_id,c]));
+  let cat, series, dates, today, weekAgo;
   const OWNER=location.hostname.endsWith(".github.io")?location.hostname.split(".")[0]:"Meets3vil", REPO=location.pathname.split("/")[1]||"optcg-tracker";
   const tok=()=>{try{return localStorage.getItem("opcgToken")||""}catch(e){return ""}};
   const getFactor=()=>{const f=parseFloat($("coef").value);return f>0?f:1.3};
@@ -113,12 +113,16 @@ async function main(){
   let eur=null;
   try{ eur=(await (await fetch("https://api.frankfurter.dev/v1/latest?base=JPY&symbols=EUR")).json()).rates.EUR }catch(e){}
 
-  const series={};
+  const rebuild=()=>{
+    cat=Object.fromEntries(catalog.map(c=>[c.apparel_id,c]));
+  series={};
   for(const p of prices){ const k=p.product_id+"|"+p.condition.toUpperCase(); (series[k]??=[]).push({d:p.date,p:+p.median_jpy}) }
   for(const k in series) series[k].sort((a,b)=>a.d<b.d?-1:1);
 
-  const dates=[...new Set(prices.map(p=>p.date))].sort();
-  const today=dates.at(-1), weekAgo=today&&new Date(new Date(today)-7*864e5).toISOString().slice(0,10);
+  dates=[...new Set(prices.map(p=>p.date))].sort();
+  today=dates.at(-1); weekAgo=today&&new Date(new Date(today)-7*864e5).toISOString().slice(0,10);
+  };
+  rebuild();
 
   const render=()=>{
   let value=0, cost=0, costPriced=0;
@@ -160,6 +164,21 @@ async function main(){
       const f=await gh("contents/cards.csv?ref=main&_="+Date.now()), next=fn(parseCSV(b64d(f.content)));
       await gh("contents/cards.csv",{method:"PUT",body:JSON.stringify({message:msg,content:b64e(toCSV(next)),sha:f.sha})});return next;
     }catch(x){if(t>=2||!String(x.message).startsWith("409"))throw x;await new Promise(r=>setTimeout(r,1500))}}};
+  const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+  const ghText=async path=>{const r=await fetch(`https://api.github.com/repos/${OWNER}/${REPO}/${path}`,{cache:"no-store",headers:{Accept:"application/vnd.github.raw+json",Authorization:"Bearer "+tok()}});if(!r.ok)throw new Error(r.status);return r.text()};
+  const reload=async()=>{const get=async f=>parseCSV(await ghText("contents/"+f+"?ref=main&_="+Date.now()));[prices,catalog]=await Promise.all([get("prices.csv"),get("catalog.csv")]);rebuild();render()};
+  const runs=()=>gh("actions/workflows/update.yml/runs?per_page=5&_="+Date.now()).then(j=>j.workflow_runs||[]);
+  const track=async onlyNew=>{try{
+      const prev=(await runs())[0]?.id||0;
+      await gh("actions/workflows/update.yml/dispatches",{method:"POST",body:JSON.stringify({ref:"main",inputs:{only_new:onlyNew?"true":"false"}})});
+      say(onlyNew?"Récupération du nom et du prix…":"Relevé complet en cours (quelques minutes)…");
+      for(let i=0;i<72;i++){await sleep(5000);
+        const run=(await runs()).find(r=>r.id>prev&&r.conclusion!=="cancelled");
+        if(run&&run.status==="completed"){
+          if(run.conclusion!=="success") return say("Le relevé a échoué : regarde l’onglet Actions du dépôt.",1);
+          await reload(); return say(onlyNew?"Carte ajoutée avec son nom et son prix.":"Relevé terminé, prix à jour.")}}
+      say("Le relevé prend plus de temps que prévu : recharge la page dans quelques minutes.",1)
+    }catch(x){say("Échec : "+x.message,1)}};
   const renderTok=()=>{const on=!!tok();$("addForm").hidden=!on;
     $("tokenBox").innerHTML=on?'<button type="button" class="ghost" id="runNow">Lancer le relevé maintenant</button> <button type="button" class="ghost" id="logout">Se déconnecter</button>'
       :'<p class="mute">Pour ajouter des cartes depuis cette page, colle ici ta clé GitHub personnelle (elle reste dans ce navigateur).</p><div class="row"><input id="fTok" type="password" placeholder="github_pat_…"><button type="button" id="saveTok">Enregistrer</button></div>';
@@ -167,7 +186,7 @@ async function main(){
   $("tokenBox").addEventListener("click",async e=>{
     if(e.target.id==="saveTok"){try{localStorage.setItem("opcgToken",$("fTok").value.trim())}catch(x){} say(""); renderTok()}
     if(e.target.id==="logout"){try{localStorage.removeItem("opcgToken")}catch(x){} renderTok()}
-    if(e.target.id==="runNow"){try{await gh("actions/workflows/update.yml/dispatches",{method:"POST",body:JSON.stringify({ref:"main"})});say("Relevé lancé : compte quelques minutes, puis recharge la page.")}catch(x){say("Échec : "+x.message,1)}}});
+    if(e.target.id==="runNow") track(false)});
   $("addForm").addEventListener("submit",async e=>{e.preventDefault();
     const raw=$("fUrl").value.trim(), m=raw.match(/apparels\/(\d+)/)||raw.match(/^(\d+)$/);
     if(!m) return say("Colle l’adresse d’une page Snkrdunk (…/apparels/123456).",1);
@@ -175,7 +194,7 @@ async function main(){
     say("Ajout en cours…");
     try{cards=await editCards(cur=>{const i=cur.findIndex(r=>r.url===row.url&&r.condition===row.condition);
         if(i<0) return [...cur,row]; cur[i].quantity=String((+cur[i].quantity||1)+(+row.quantity)); return cur},"Ajout "+m[1]+" "+row.condition);
-      render();$("fUrl").value="";$("fBuy").value="";say("Carte ajoutée. Son prix apparaîtra après le prochain relevé (bouton « Lancer le relevé maintenant »).")}
+      render();$("fUrl").value="";$("fBuy").value="";track(true)}
     catch(x){say("Échec : "+x.message,1)}});
   $("table").addEventListener("click",async e=>{const b=e.target.closest(".del"); if(!b||!confirm("Retirer cette carte de la collection ?")) return;
     try{cards=await editCards(cur=>{const i=cur.findIndex(r=>r.url===b.dataset.url&&r.condition===b.dataset.cond);if(i>=0)cur.splice(i,1);return cur},"Retrait carte");render();say("Carte retirée.")}catch(x){say("Échec : "+x.message,1)}});
