@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
-"""Relève les prix Snkrdunk des cartes de cards.csv et les ajoute à prices.csv."""
-import csv, json, statistics, sys, time, urllib.parse, urllib.request
+"""Relève les prix Snkrdunk des cartes de cards.csv et les ajoute à prices.csv.
+
+cards.csv : une carte par ligne, avec l'adresse de sa page Snkrdunk (colonne url).
+Le script retrouve tout seul le numéro utilisé par l'API et le garde dans catalog.csv.
+"""
+import csv, html, json, re, statistics, sys, time, urllib.parse, urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).parent
-CARDS, PRICES = ROOT / "cards.csv", ROOT / "prices.csv"
+CARDS, PRICES, CATALOG = ROOT / "cards.csv", ROOT / "prices.csv", ROOT / "catalog.csv"
 N_TRADES = 5  # le prix = médiane des N dernières ventes dans l'état voulu
+PAUSE = 1.5
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/124 Safari/537.36"
-FIELDS = ["date", "product_id", "condition", "median_jpy", "last_jpy", "last_sold_at", "trades_used"]
+PRICE_FIELDS = ["date", "product_id", "condition", "median_jpy", "last_jpy", "last_sold_at", "trades_used"]
+CAT_FIELDS = ["apparel_id", "product_id", "code", "name"]
 
 CONDITIONS = {
     "A": "trading_card_single_nearly_unused", "B": "trading_card_single_little_scratches",
@@ -22,24 +28,49 @@ CONDITIONS = {
 }
 
 
-def fetch(product_id, variant_id, code):
-    params = {"range": "all", "condition_code": code}
-    if variant_id:
-        params["variant_id"] = variant_id
-    url = f"https://snkrdunk.com/v3/products/{product_id}/trading-history?" + urllib.parse.urlencode(params)
-    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json",
+def get(url, accept):
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": accept,
                                                "Accept-Language": "ja,en;q=0.8"})
     for attempt in range(3):
         try:
-            with urllib.request.urlopen(req, timeout=20) as r:
-                return json.load(r)
+            with urllib.request.urlopen(req, timeout=25) as r:
+                return r.read().decode("utf-8", "replace")
         except Exception:
             if attempt == 2:
                 raise
             time.sleep(3 * (attempt + 1))
 
 
-def price_from(data, code):
+def parse_page(page):
+    """Extrait (product_id, code, nom) du code d'une page Snkrdunk."""
+    pid = (re.search(r'productCatalogId\\*"\s*:\s*(\d+)', page)
+           or re.search(r'item_id\\*"\s*:\s*\\*"(\d+)', page))
+    code = re.search(r'productNumber\\*"\s*:\s*\\*"([^"\\]*)', page)
+    title = re.search(r"<title>(.*?)</title>", page, re.S)
+    name = re.sub(r"通販.*$", "", html.unescape(title.group(1))).strip() if title else ""
+    return (pid.group(1) if pid else None), (code.group(1) if code else ""), name
+
+
+def read_csv(path):
+    if not path.exists():
+        return []
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        return list(csv.DictReader(f))
+
+
+def write_csv(path, fields, rows):
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=fields)
+        w.writeheader()
+        w.writerows(rows)
+
+
+def apparel_id(cell):
+    m = re.search(r"apparels/(\d+)", cell) or re.fullmatch(r"\s*(\d+)\s*", cell)
+    return m.group(1) if m else None
+
+
+def price_from(data):
     trades = [t for t in data.get("trades", []) if t.get("label") == "1枚"]
     trades.sort(key=lambda t: t["soldAt"], reverse=True)
     recent = trades[:N_TRADES]
@@ -52,38 +83,46 @@ def price_from(data, code):
 
 def main():
     today = datetime.now(timezone.utc).date().isoformat()
-    with open(CARDS, newline="", encoding="utf-8") as f:
-        cards = list(csv.DictReader(f))
-    keys = {}
-    for c in cards:
-        cond = c["condition"].strip().upper()
-        if cond not in CONDITIONS:
-            print(f"! État inconnu '{c['condition']}' pour {c['product_id']}"); continue
-        keys[(c["product_id"].strip(), cond)] = c["variant_id"].strip()
+    catalog = {r["apparel_id"]: r for r in read_csv(CATALOG)}
+    targets, failed = {}, 0  # (product_id, condition) -> True
 
-    rows, failed = [], 0
-    for (pid, cond), variant in keys.items():
+    for c in read_csv(CARDS):
+        aid, cond = apparel_id(c.get("url", "")), c.get("condition", "").strip().upper()
+        if not aid or cond not in CONDITIONS:
+            print(f"! Ligne ignorée (url ou état invalide) : {c}"); continue
+        if aid not in catalog:
+            try:
+                pid, code, name = parse_page(get(f"https://snkrdunk.com/apparels/{aid}", "text/html"))
+            except Exception as e:
+                print(f"! Page {aid} illisible : {e}"); failed += 1; continue
+            if not pid:
+                print(f"! Page {aid} : numéro de carte introuvable"); failed += 1; continue
+            catalog[aid] = {"apparel_id": aid, "product_id": pid, "code": code, "name": name}
+            print(f"+ Nouvelle carte {aid} -> {pid} {code} {name}")
+            time.sleep(PAUSE)
+        targets[(catalog[aid]["product_id"], cond)] = True
+
+    write_csv(CATALOG, CAT_FIELDS, catalog.values())
+
+    rows = []
+    for (pid, cond) in targets:
         try:
-            p = price_from(fetch(pid, variant, CONDITIONS[cond]), CONDITIONS[cond])
+            q = urllib.parse.urlencode({"range": "all", "condition_code": CONDITIONS[cond]})
+            data = json.loads(get(f"https://snkrdunk.com/v3/products/{pid}/trading-history?{q}", "application/json"))
         except Exception as e:
             print(f"! {pid} {cond} : erreur {e}"); failed += 1; continue
+        p = price_from(data)
         if p is None:
             print(f"- {pid} {cond} : aucune vente trouvée"); continue
         rows.append({"date": today, "product_id": pid, "condition": cond, **p})
         print(f"+ {pid} {cond} : {p['median_jpy']:,} JPY ({p['trades_used']} ventes)")
-        time.sleep(1.5)
+        time.sleep(PAUSE)
 
-    old = []
-    if PRICES.exists():
-        with open(PRICES, newline="", encoding="utf-8") as f:
-            old = [r for r in csv.DictReader(f)
-                   if not (r["date"] == today and (r["product_id"], r["condition"]) in keys)]
-    with open(PRICES, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=FIELDS)
-        w.writeheader()
-        w.writerows(old + rows)
-    if keys and failed == len(keys):
-        sys.exit("Toutes les requêtes ont échoué.")
+    old = [r for r in read_csv(PRICES)
+           if not (r["date"] == today and (r["product_id"], r["condition"]) in targets)]
+    write_csv(PRICES, PRICE_FIELDS, old + rows)
+    if targets and not rows and failed:
+        sys.exit("Aucun prix récupéré.")
 
 
 if __name__ == "__main__":
