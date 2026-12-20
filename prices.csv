@@ -1,2 +1,2 @@
-url,condition,quantity,buy_price_jpy,buy_date
-https://snkrdunk.com/apparels/515455,PSA10,1,,
+date,product_id,condition,median_jpy,last_jpy,last_sold_at,trades_used
+2026-12-20,598788,PSA10,1700000,1650000,2026-12-19T23:54:28Z,5
