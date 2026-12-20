@@ -24,10 +24,11 @@ h2{font-size:16px;margin:0 0 12px}
 svg{width:100%;height:auto;display:block}
 .empty{color:var(--mute);padding:24px 0;text-align:center}
 .scroll{overflow-x:auto}
-table{border-collapse:collapse;width:100%;min-width:720px;font-size:14px}
+table{border-collapse:collapse;width:100%;min-width:900px;font-size:14px}
 th,td{padding:9px 8px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
 th{font-weight:500;color:var(--mute);font-size:13px}
-th:first-child,td:first-child{text-align:left;white-space:normal}
+th:first-child,td:first-child,th:nth-child(2),td:nth-child(2),th:nth-child(3),td:nth-child(3){text-align:left}
+td:first-child{white-space:normal}
 td small{display:block;color:var(--mute)}
 footer{color:var(--mute);font-size:13px}
 </style>
@@ -100,7 +101,7 @@ async function main(){
     const k=(info.product_id||"")+"|"+c.condition.toUpperCase(), s=series[k]||[], qty=+c.quantity||1;
     const now=s.length?s.at(-1).p:null, old=s.length?asOf(s,weekAgo):null, buy=c.buy_price_jpy?+c.buy_price_jpy:null;
     if(now!=null){ value+=now*qty; if(buy!=null){cost+=buy*qty; costPriced+=now*qty} }
-    return {...c,aid,name:info.name||c.url,code:info.code||"",k,qty,now,buy,week:(now!=null&&old)?(now-old)/old:null};
+    return {...c,aid,name:info.name_en||info.name||c.url,code:info.code||"",rarity:info.rarity||"",variant:info.variant||"",k,qty,now,buy,week:(now!=null&&old)?(now-old)/old:null};
   }).sort((a,b)=>(b.now||0)*b.qty-(a.now||0)*a.qty);
 
   $("total").textContent=today?yen(value):"Aucun relevé pour l’instant";
@@ -112,8 +113,8 @@ async function main(){
   const pts=dates.map(d=>{let v=0,n=0;for(const r of rows){const p=asOf(series[r.k]||[],d);if(p!=null){v+=p*r.qty;n++}}return n?{d,v}:null}).filter(Boolean);
   $("chart").innerHTML=pts.length>1?lineChart(pts):`<p class="empty">Le graphique apparaît dès le deuxième relevé. Lance le workflow ou attends demain matin.</p>`;
 
-  $("table").innerHTML=`<thead><tr><th>Carte</th><th>État</th><th>Qté</th><th>Achat</th><th>Prix actuel</th><th>Valeur</th><th>Plus-value</th><th>7 jours</th></tr></thead><tbody>`+
-    rows.map(r=>`<tr><td><a href="https://snkrdunk.com/apparels/${esc(r.aid||"")}" style="color:inherit">${esc(r.name)}</a><small>${esc(r.code)}</small></td><td>${esc(r.condition)}</td><td class="num">${r.qty}</td>
+  $("table").innerHTML=`<thead><tr><th>Carte</th><th>N°</th><th>Rareté</th><th>État</th><th>Qté</th><th>Achat</th><th>Prix actuel</th><th>Valeur</th><th>Plus-value</th><th>7 jours</th></tr></thead><tbody>`+
+    rows.map(r=>`<tr><td><a href="https://snkrdunk.com/apparels/${esc(r.aid||"")}" style="color:inherit">${esc(r.name)}</a><small>${esc(r.variant)}</small></td><td>${esc(r.code)}</td><td>${esc(r.rarity)}</td><td>${esc(r.condition)}</td><td class="num">${r.qty}</td>
     <td class="num">${r.buy!=null?yen(r.buy):"—"}</td><td class="num">${r.now!=null?yen(r.now):"—"}</td>
     <td class="num">${r.now!=null?yen(r.now*r.qty):"—"}</td>
     <td class="num">${r.now!=null&&r.buy!=null?signed((r.now-r.buy)*r.qty,yen):"—"}</td>
