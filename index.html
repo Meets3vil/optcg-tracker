@@ -17,6 +17,7 @@ h1{font-size:15px;font-weight:500;color:var(--mute);margin:0 0 6px}
 .total{font-size:clamp(40px,9vw,76px);font-weight:700;line-height:1.05;letter-spacing:-.02em;margin:0}
 .stats{display:flex;flex-wrap:wrap;gap:12px 40px;margin:20px 0 28px}
 .stats div span{display:block;font-size:13px;color:var(--mute)}
+.editbuy{cursor:pointer}.editbuy:hover{background:var(--bg)}
 .stats small{display:block;font-size:13px;font-weight:400;color:var(--mute)}
 .stats div b{font-size:20px;font-weight:500}
 .up{color:var(--up)}.down{color:var(--down)}
@@ -46,7 +47,7 @@ footer{color:var(--mute);font-size:13px}
 </head>
 <body>
 <main>
-  <h1>Valeur estimée de ma collection</h1>
+  <h1>Valeur estimée de ma collection (TTC Europe)</h1>
   <p class="total num" id="total">…</p>
   <div class="stats" id="stats"></div>
   <label class="coef">Coefficient Europe (douane, TVA, frais)<input id="coef" type="number" min="1" max="3" step="0.05" value="1.3"></label>
@@ -56,7 +57,7 @@ footer{color:var(--mute);font-size:13px}
       <input id="fUrl" placeholder="Adresse de la page Snkrdunk" required>
       <select id="fCond"></select>
       <input id="fQty" type="number" min="1" value="1" aria-label="Quantité">
-      <input id="fBuy" type="number" min="0" placeholder="Prix d’achat ¥ (facultatif)">
+      <input id="fBuy" type="number" min="0" step="0.01" placeholder="Prix d’achat € (facultatif)">
       <button>Ajouter</button>
     </form>
     <div id="tokenBox"></div><p class="msg" id="msg"></p></section>
@@ -88,7 +89,7 @@ function parseCSV(text){
 // dernier prix connu à une date donnée (série triée par date)
 const asOf = (series, d) => { let p=null; for(const s of series){ if(s.d<=d) p=s.p; else break } return p };
 
-function lineChart(points){
+function lineChart(points,F=yen){
   const W=800,H=260,L=70,R=10,T=10,B=28;
   const vals=points.map(p=>p.v), min=Math.min(...vals), max=Math.max(...vals), span=(max-min)||1;
   const x=i=>L+(W-L-R)*i/(points.length-1), y=v=>T+(H-T-B)*(1-(v-min)/span);
@@ -97,8 +98,8 @@ function lineChart(points){
   return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Valeur de la collection dans le temps">
     <polygon points="${area}" fill="var(--accent)" opacity=".12"/>
     <polyline points="${line}" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linejoin="round"/>
-    <g fill="var(--mute)" font-size="12"><text x="${L-8}" y="${y(max)+4}" text-anchor="end">${yen(max)}</text>
-    <text x="${L-8}" y="${y(min)+4}" text-anchor="end">${yen(min)}</text>
+    <g fill="var(--mute)" font-size="12"><text x="${L-8}" y="${y(max)+4}" text-anchor="end">${F(max)}</text>
+    <text x="${L-8}" y="${y(min)+4}" text-anchor="end">${F(min)}</text>
     <text x="${L}" y="${H-8}">${points[0].d}</text><text x="${W-R}" y="${H-8}" text-anchor="end">${points.at(-1).d}</text></g></svg>`;
 }
 
@@ -125,40 +126,45 @@ async function main(){
   rebuild();
 
   const render=()=>{
-  let value=0, cost=0, costPriced=0;
+  const f=getFactor(); try{localStorage.setItem("opcgCoef",String(f))}catch(e){}
+  const K=eur?eur*f:null, EUR=n=>fmt(n,"EUR"), small=t=>`<small>${t}</small>`, st=[];
+  let jp=0, cost=0, costNow=0;
   const rows=cards.map(c=>{
     const aid=((c.url||"").match(/apparels\/(\d+)/)||(c.url||"").match(/^(\d+)$/)||[])[1], info=cat[aid]||{};
     const k=(info.product_id||"")+"|"+c.condition.toUpperCase(), s=series[k]||[], qty=+c.quantity||1;
-    const now=s.length?s.at(-1).p:null, old=s.length?asOf(s,weekAgo):null, buy=c.buy_price_jpy?+c.buy_price_jpy:null;
-    if(now!=null){ value+=now*qty; if(buy!=null){cost+=buy*qty; costPriced+=now*qty} }
-    return {...c,aid,name:info.name_en||info.name||c.url,code:info.code||"",rarity:info.rarity||"",variant:info.variant||"",k,qty,now,buy,week:(now!=null&&old)?(now-old)/old:null};
+    const now=s.length?s.at(-1).p:null, old=s.length?asOf(s,weekAgo):null;
+    const buy=c.buy_price_eur?+c.buy_price_eur:(c.buy_price_jpy&&eur?+c.buy_price_jpy*eur:null);
+    const eu=now!=null&&K?now*K:null;
+    if(now!=null) jp+=now*qty;
+    if(eu!=null&&buy!=null){cost+=buy*qty; costNow+=eu*qty}
+    return {...c,aid,name:info.name_en||info.name||c.url,code:info.code||"",rarity:info.rarity||"",variant:info.variant||"",k,qty,now,eu,buy,week:(now!=null&&old)?(now-old)/old:null};
   }).sort((a,b)=>(b.now||0)*b.qty-(a.now||0)*a.qty);
+  const totalEu=rows.reduce((t,r)=>t+(r.eu||0)*r.qty,0);
 
-  $("total").textContent=today?yen(value):"Aucun relevé pour l’instant";
-  const f=getFactor(), fl=f.toLocaleString("fr-FR"), st=[]; try{localStorage.setItem("opcgCoef",String(f))}catch(e){}
-  if(eur&&today) st.push(["En euros (taux du jour)",fmt(value*eur,"EUR")],[`Équivalent Europe (×${fl})`,fmt(value*eur*f,"EUR")]);
-  if(cost){const g=costPriced-cost, E=n=>eur?`<small>${n}</small>`:"";
-      st.push(["Investi",yen(cost)+E(fmt(cost*eur,"EUR"))],["Plus-value",signed(g,yen)+" ("+signed(g/cost*100,n=>n.toFixed(1)+" %")+")"+E(signed(g*eur,n=>fmt(n,"EUR")))]);}
+  $("total").textContent=!today?"Aucun relevé pour l’instant":(K?EUR(totalEu):yen(jp));
+  if(today) st.push(["Cote Japon (sur place)",yen(jp)+(eur?small(EUR(jp*eur)):"")]);
+  if(cost){const g=costNow-cost; st.push(["Investi",EUR(cost)],["Plus-value",signed(g/cost*100,n=>n.toFixed(1)+" %")+small(signed(g,EUR))]);}
   $("stats").innerHTML=st.map(([l,v])=>`<div><span>${l}</span><b class="num">${v}</b></div>`).join("");
 
-  const pts=dates.map(d=>{let v=0,n=0;for(const r of rows){const p=asOf(series[r.k]||[],d);if(p!=null){v+=p*r.qty;n++}}return n?{d,v}:null}).filter(Boolean);
-  $("chart").innerHTML=pts.length>1?lineChart(pts):`<p class="empty">Le graphique apparaît dès le deuxième relevé. Lance le workflow ou attends demain matin.</p>`;
+  const pts=dates.map(d=>{let v=0,n=0;for(const r of rows){const p=asOf(series[r.k]||[],d);if(p!=null){v+=p*r.qty;n++}}return n?{d,v:v*(K||1)}:null}).filter(Boolean);
+  $("chart").innerHTML=pts.length>1?lineChart(pts,K?EUR:yen):`<p class="empty">Le graphique apparaît dès le deuxième relevé. Lance le workflow ou attends demain matin.</p>`;
 
   $("table").innerHTML=`<thead><tr><th>Carte</th><th>N°</th><th>Rareté</th><th>État</th><th>Qté</th><th>Achat</th><th>Cote Japon</th><th>Prix Europe</th><th>Valeur</th><th>Plus-value</th><th>7 jours</th>${tok()?"<th></th>":""}</tr></thead><tbody>`+
     rows.map(r=>`<tr><td><a href="https://snkrdunk.com/apparels/${esc(r.aid||"")}" style="color:inherit">${esc(r.name)}</a><small>${esc(r.variant)}</small></td><td>${esc(r.code)}</td><td>${esc(r.rarity)}</td><td>${esc(r.condition)}</td><td class="num">${r.qty}</td>
-    <td class="num">${r.buy!=null?yen(r.buy)+(eur?`<small>${fmt(r.buy*eur,"EUR")}</small>`:""):"—"}</td><td class="num">${r.now!=null?yen(r.now):"—"}</td><td class="num">${r.now!=null&&eur?fmt(r.now*eur*f,"EUR"):"—"}</td>
-    <td class="num">${r.now!=null?yen(r.now*r.qty):"—"}</td>
-    <td class="num">${r.now!=null&&r.buy!=null?signed((r.now-r.buy)*r.qty,yen)+(eur?`<small>${signed((r.now-r.buy)*r.qty*eur,n=>fmt(n,"EUR"))}</small>`:""):"—"}</td>
+    <td class="num${tok()?" editbuy":""}" data-url="${esc(r.url||"")}" data-cond="${esc(r.condition)}"${tok()?' title="Cliquer pour modifier le prix d’achat"':""}>${r.buy!=null?EUR(r.buy):"—"}</td>
+    <td class="num">${r.now!=null?yen(r.now)+(eur?small(EUR(r.now*eur)):""):"—"}</td><td class="num">${r.eu!=null?EUR(r.eu):"—"}</td>
+    <td class="num">${r.eu!=null?EUR(r.eu*r.qty):"—"}</td>
+    <td class="num">${r.eu!=null&&r.buy!=null?signed((r.eu/r.buy-1)*100,n=>n.toFixed(1)+" %")+small(signed((r.eu-r.buy)*r.qty,EUR)):"—"}</td>
     <td class="num">${r.week!=null?signed(r.week*100,n=>n.toFixed(1)+" %"):"—"}</td>${tok()?`<td><button class="ghost del" data-url="${esc(r.url||"")}" data-cond="${esc(r.condition)}" aria-label="Retirer">✕</button></td>`:""}</tr>`).join("")+"</tbody>";
 
-  $("foot").textContent=(today?`Dernier relevé : ${today}. `:"")+"Prix = médiane des 5 dernières ventes Snkrdunk dans l’état indiqué. Prix Europe = prix converti en euros × coefficient (TVA, douane, frais). Achat et plus-value en euros : conversion au taux du jour."+(eur?` Taux : 1 ¥ = ${eur.toFixed(5)} €.`:"");
+  $("foot").textContent=(today?`Dernier relevé : ${today}. `:"")+"Cote Japon = médiane des 5 dernières ventes Snkrdunk dans l’état indiqué. Prix Europe TTC = cote convertie en euros × coefficient (TVA, douane, frais). Plus-value = prix Europe − prix d’achat."+(eur?` Taux : 1 ¥ = ${eur.toFixed(5)} €.`:"");
   };
   $("coef").addEventListener("input",render);
   $("fCond").innerHTML=["A","B","C","D","PSA10","PSA9","PSA8","BGS10BL","BGS10GL","BGS95","BGS9","ARS10+","ARS10","ARS9","ARS8","OTHER"].map(c=>`<option>${c}</option>`).join("");
   const say=(t,bad)=>{$("msg").textContent=t;$("msg").className="msg"+(bad?" down":"")};
   const gh=async(path,opt={})=>{const r=await fetch(`https://api.github.com/repos/${OWNER}/${REPO}/${path}`,{cache:"no-store",...opt,headers:{Accept:"application/vnd.github+json",Authorization:"Bearer "+tok(),...(opt.headers||{})}});if(!r.ok)throw new Error(r.status+" "+(await r.text()).slice(0,120));return r.status===204?null:r.json()};
   const b64d=t=>decodeURIComponent(escape(atob(t.replace(/\n/g,"")))), b64e=t=>btoa(unescape(encodeURIComponent(t)));
-  const HEAD=["url","condition","quantity","buy_price_jpy","buy_date"], q=v=>/[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;
+  const HEAD=["url","condition","quantity","buy_price_jpy","buy_price_eur","buy_date"], q=v=>/[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;
   const toCSV=rows=>[HEAD.join(","),...rows.map(r=>HEAD.map(h=>q(r[h]||"")).join(","))].join("\n")+"\n";
   const editCards=async(fn,msg)=>{for(let t=0;;t++){try{
       const f=await gh("contents/cards.csv?ref=main&_="+Date.now()), next=fn(parseCSV(b64d(f.content)));
@@ -190,7 +196,7 @@ async function main(){
   $("addForm").addEventListener("submit",async e=>{e.preventDefault();
     const raw=$("fUrl").value.trim(), m=raw.match(/apparels\/(\d+)/)||raw.match(/^(\d+)$/);
     if(!m) return say("Colle l’adresse d’une page Snkrdunk (…/apparels/123456).",1);
-    const buy=$("fBuy").value.trim(), row={url:"https://snkrdunk.com/apparels/"+m[1],condition:$("fCond").value,quantity:String(Math.max(1,+$("fQty").value||1)),buy_price_jpy:buy,buy_date:buy?new Date().toISOString().slice(0,10):""};
+    const buy=$("fBuy").value.trim(), row={url:"https://snkrdunk.com/apparels/"+m[1],condition:$("fCond").value,quantity:String(Math.max(1,+$("fQty").value||1)),buy_price_jpy:"",buy_price_eur:buy,buy_date:buy?new Date().toISOString().slice(0,10):""};
     say("Ajout en cours…");
     try{cards=await editCards(cur=>{const i=cur.findIndex(r=>r.url===row.url&&r.condition===row.condition);
         if(i<0) return [...cur,row]; cur[i].quantity=String((+cur[i].quantity||1)+(+row.quantity)); return cur},"Ajout "+m[1]+" "+row.condition);
@@ -198,6 +204,12 @@ async function main(){
     catch(x){say("Échec : "+x.message,1)}});
   $("table").addEventListener("click",async e=>{const b=e.target.closest(".del"); if(!b||!confirm("Retirer cette carte de la collection ?")) return;
     try{cards=await editCards(cur=>{const i=cur.findIndex(r=>r.url===b.dataset.url&&r.condition===b.dataset.cond);if(i>=0)cur.splice(i,1);return cur},"Retrait carte");render();say("Carte retirée.")}catch(x){say("Échec : "+x.message,1)}});
+  $("table").addEventListener("click",async e=>{const c=e.target.closest(".editbuy"); if(!c) return;
+    const v=prompt("Prix d’achat de cette carte, en euros (vide pour effacer) :"); if(v===null) return;
+    const n=v.trim().replace(",","."); if(n!==""&&!(+n>=0)) return say("Montant invalide.",1);
+    try{cards=await editCards(cur=>{const i=cur.findIndex(r=>r.url===c.dataset.url&&r.condition===c.dataset.cond);
+        if(i>=0){cur[i].buy_price_eur=n;cur[i].buy_price_jpy="";cur[i].buy_date=n?(cur[i].buy_date||new Date().toISOString().slice(0,10)):""} return cur},"Prix d’achat");
+      render();say("Prix d’achat enregistré.")}catch(x){say("Échec : "+x.message,1)}});
   renderTok();
 }
 main().catch(e=>{$("total").textContent="Erreur de chargement";$("foot").textContent=String(e)});
